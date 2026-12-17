@@ -9,8 +9,13 @@ workflow_dispatch:
 permissions:
 contents: write
 
+concurrency:
+group: siri-ai-build
+cancel-in-progress: false
+
 jobs:
 build:
+name: Build Android APK
 runs-on: ubuntu-latest
 
 steps:
@@ -25,59 +30,85 @@ steps:
       distribution: temurin
       java-version: '17'
 
-  - name: Setup Gradle
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v3
+
+  - name: Install Android SDK components
+    run: |
+      sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+      yes | sdkmanager --licenses || true
+
+  - name: Setup Gradle 8.7
     uses: gradle/actions/setup-gradle@v4
     with:
       gradle-version: '8.7'
 
-  - name: Extract Android project
+  - name: Locate and extract Siri AI source
     run: |
       set -e
 
-      ZIP=$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)
+      ZIP="SiriAI-v5.5-Universal-Agent-Source.zip"
 
-      if [ -z "$ZIP" ]; then
-        echo "ERROR: Project ZIP not found!"
+      if [ ! -f "$ZIP" ]; then
+        echo "ERROR: $ZIP not found in repository root."
+        echo "Available ZIP files:"
+        find . -maxdepth 2 -name '*.zip'
         exit 1
       fi
 
-      echo "Extracting: $ZIP"
-      unzip -qo "$ZIP"
+      echo "Extracting $ZIP"
+      unzip -qo "$ZIP" -d extracted
 
-      if [ ! -d "SiriApp" ]; then
-        echo "ERROR: SiriApp directory not found!"
+      PROJECT="extracted/SiriApp"
+
+      if [ ! -f "$PROJECT/settings.gradle.kts" ]; then
+        echo "ERROR: settings.gradle.kts missing."
+        find extracted -maxdepth 3 -type f
         exit 1
       fi
+
+      if [ ! -f "$PROJECT/app/build.gradle.kts" ]; then
+        echo "ERROR: App Gradle file missing."
+        exit 1
+      fi
+
+      echo "Siri AI project structure verified."
 
   - name: Build Debug APK
-    working-directory: SiriApp
-    run: gradle assembleDebug --no-daemon
+    working-directory: extracted/SiriApp
+    run: |
+      gradle assembleDebug --no-daemon --stacktrace
 
   - name: Verify APK
     run: |
-      APK="SiriApp/app/build/outputs/apk/debug/app-debug.apk"
+      APK="extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk"
 
-      if [ ! -f "$APK" ]; then
-        echo "ERROR: APK was not generated!"
+      if [ ! -s "$APK" ]; then
+        echo "ERROR: APK missing or empty."
         exit 1
       fi
 
-      echo "APK generated successfully!"
+      echo "APK successfully generated."
+      ls -lh "$APK"
 
-  - name: Upload APK
+  - name: Upload APK Artifact
     uses: actions/upload-artifact@v4
     with:
       name: Siri-AI-V5.5-APK
-      path: SiriApp/app/build/outputs/apk/debug/app-debug.apk
+      path: extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk
       if-no-files-found: error
+      retention-days: 30
 
   - name: Publish GitHub Release
     env:
       GH_TOKEN: ${{ github.token }}
     run: |
-      TAG="v5.5-${{ github.run_number }}"
+      set -e
 
-      gh release create "$TAG" \
-        SiriApp/app/build/outputs/apk/debug/app-debug.apk \
+      TAG="v5.5-build-${{ github.run_number }}"
+      APK="extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk"
+
+      gh release create "$TAG" "$APK" \
+        --repo "${{ github.repository }}" \
         --title "Siri AI V5.5 Build ${{ github.run_number }}" \
-        --notes "Automated Siri AI APK build."
+        --notes "Automated Siri AI Android debug build."
