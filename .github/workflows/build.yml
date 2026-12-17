@@ -1,74 +1,127 @@
 name: Build Siri AI APK
 
 on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
+push:
+branches:
+- main
+workflow_dispatch:
 
 permissions:
-  contents: write
+contents: write
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+build:
+name: Build Android APK
+runs-on: ubuntu-latest
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
 
-      - name: Install Android SDK packages
-        run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
-          yes | sdkmanager --licenses || true
+  - name: Setup Java 17
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: '17'
 
-      - name: Set up Gradle 8.7
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+  - name: Check Android SDK
+    run: |
+      echo "Checking Android SDK..."
+      echo "ANDROID_HOME=$ANDROID_HOME"
 
-      - name: Extract the V5.5 project archive
-        run: |
-          set -euo pipefail
-          ZIP="SiriAI-v5.5-Universal-Agent-Source.zip"
-          if [ ! -f "$ZIP" ]; then
-            echo "Expected archive not found: $ZIP"
-            echo "ZIP files in repository root:"
-            find . -maxdepth 1 -type f -name '*.zip' -print
-            exit 1
-          fi
-          unzip -q "$ZIP" -d extracted
-          test -f extracted/SiriApp/settings.gradle.kts
-          test -f extracted/SiriApp/app/build.gradle.kts
+      if [ ! -d "$ANDROID_HOME" ]; then
+        echo "Android SDK not found!"
+        exit 1
+      fi
 
-      - name: Build debug APK
-        working-directory: extracted/SiriApp
-        run: gradle assembleDebug --no-daemon --stacktrace
+      SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-      - name: Verify APK exists
-        run: test -s extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk
+      if [ ! -f "$SDKMANAGER" ]; then
+        echo "sdkmanager not found!"
+        find "$ANDROID_HOME" -name sdkmanager
+        exit 1
+      fi
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Siri-AI-V5.5-APK
-          path: extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+      echo "Android SDK found successfully."
 
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="v5.5-build-${{ github.run_number }}"
-          gh release create "$TAG" \
-            extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk \
-            --title "Siri AI V5.5 build ${{ github.run_number }}" \
-            --notes "Automated debug APK build."
+  - name: Install required Android SDK packages
+    run: |
+      SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+      yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+
+      "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+        "platform-tools" \
+        "platforms;android-34" \
+        "build-tools;34.0.0"
+
+  - name: Setup Gradle 8.7
+    uses: gradle/actions/setup-gradle@v4
+    with:
+      gradle-version: '8.7'
+
+  - name: Extract V5.5 project archive
+    run: |
+      set -e
+
+      ZIP="SiriAI-v5.5-Universal-Agent-Source.zip"
+
+      if [ ! -f "$ZIP" ]; then
+        echo "ERROR: Project ZIP not found in repository root."
+        find . -maxdepth 2 -name '*.zip'
+        exit 1
+      fi
+
+      mkdir -p extracted
+      unzip -qo "$ZIP" -d extracted
+
+      if [ ! -f "extracted/SiriApp/settings.gradle.kts" ]; then
+        echo "ERROR: SiriApp project structure not found."
+        find extracted -maxdepth 3 -type f
+        exit 1
+      fi
+
+      echo "Project extracted successfully."
+
+  - name: Build debug APK
+    working-directory: extracted/SiriApp
+    run: |
+      gradle assembleDebug --no-daemon --stacktrace
+
+  - name: Verify APK exists
+    run: |
+      APK="extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk"
+
+      if [ ! -s "$APK" ]; then
+        echo "APK generation failed!"
+        exit 1
+      fi
+
+      ls -lh "$APK"
+      echo "APK successfully generated."
+
+  - name: Upload APK artifact
+    uses: actions/upload-artifact@v4
+    with:
+      name: Siri-AI-V5.5-APK
+      path: extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk
+      if-no-files-found: error
+      retention-days: 30
+
+  - name: Publish GitHub Release
+    env:
+      GH_TOKEN: ${{ github.token }}
+    run: |
+      TAG="v5.5-build-${{ github.run_number }}"
+
+      gh release create "$TAG" \
+        extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk \
+        --repo "${{ github.repository }}" \
+        --title "Siri AI V5.5 Build ${{ github.run_number }}" \
+        --notes "Automated Siri AI APK build."
