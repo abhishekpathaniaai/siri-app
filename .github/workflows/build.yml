@@ -1,114 +1,74 @@
 name: Build Siri AI APK
 
 on:
-push:
-branches:
-- main
-workflow_dispatch:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
-contents: write
-
-concurrency:
-group: siri-ai-build
-cancel-in-progress: false
+  contents: write
 
 jobs:
-build:
-name: Build Android APK
-runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-steps:
-  - name: Checkout repository
-    uses: actions/checkout@v4
-    with:
-      fetch-depth: 0
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-  - name: Setup Java 17
-    uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
-  - name: Setup Android SDK
-    uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          yes | sdkmanager --licenses || true
 
-  - name: Install Android SDK components
-    run: |
-      sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-      yes | sdkmanager --licenses || true
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-  - name: Setup Gradle 8.7
-    uses: gradle/actions/setup-gradle@v4
-    with:
-      gradle-version: '8.7'
+      - name: Extract the V5.5 project archive
+        run: |
+          set -euo pipefail
+          ZIP="SiriAI-v5.5-Universal-Agent-Source.zip"
+          if [ ! -f "$ZIP" ]; then
+            echo "Expected archive not found: $ZIP"
+            echo "ZIP files in repository root:"
+            find . -maxdepth 1 -type f -name '*.zip' -print
+            exit 1
+          fi
+          unzip -q "$ZIP" -d extracted
+          test -f extracted/SiriApp/settings.gradle.kts
+          test -f extracted/SiriApp/app/build.gradle.kts
 
-  - name: Locate and extract Siri AI source
-    run: |
-      set -e
+      - name: Build debug APK
+        working-directory: extracted/SiriApp
+        run: gradle assembleDebug --no-daemon --stacktrace
 
-      ZIP="SiriAI-v5.5-Universal-Agent-Source.zip"
+      - name: Verify APK exists
+        run: test -s extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk
 
-      if [ ! -f "$ZIP" ]; then
-        echo "ERROR: $ZIP not found in repository root."
-        echo "Available ZIP files:"
-        find . -maxdepth 2 -name '*.zip'
-        exit 1
-      fi
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Siri-AI-V5.5-APK
+          path: extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
 
-      echo "Extracting $ZIP"
-      unzip -qo "$ZIP" -d extracted
-
-      PROJECT="extracted/SiriApp"
-
-      if [ ! -f "$PROJECT/settings.gradle.kts" ]; then
-        echo "ERROR: settings.gradle.kts missing."
-        find extracted -maxdepth 3 -type f
-        exit 1
-      fi
-
-      if [ ! -f "$PROJECT/app/build.gradle.kts" ]; then
-        echo "ERROR: App Gradle file missing."
-        exit 1
-      fi
-
-      echo "Siri AI project structure verified."
-
-  - name: Build Debug APK
-    working-directory: extracted/SiriApp
-    run: |
-      gradle assembleDebug --no-daemon --stacktrace
-
-  - name: Verify APK
-    run: |
-      APK="extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk"
-
-      if [ ! -s "$APK" ]; then
-        echo "ERROR: APK missing or empty."
-        exit 1
-      fi
-
-      echo "APK successfully generated."
-      ls -lh "$APK"
-
-  - name: Upload APK Artifact
-    uses: actions/upload-artifact@v4
-    with:
-      name: Siri-AI-V5.5-APK
-      path: extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk
-      if-no-files-found: error
-      retention-days: 30
-
-  - name: Publish GitHub Release
-    env:
-      GH_TOKEN: ${{ github.token }}
-    run: |
-      set -e
-
-      TAG="v5.5-build-${{ github.run_number }}"
-      APK="extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk"
-
-      gh release create "$TAG" "$APK" \
-        --repo "${{ github.repository }}" \
-        --title "Siri AI V5.5 Build ${{ github.run_number }}" \
-        --notes "Automated Siri AI Android debug build."
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v5.5-build-${{ github.run_number }}"
+          gh release create "$TAG" \
+            extracted/SiriApp/app/build/outputs/apk/debug/app-debug.apk \
+            --title "Siri AI V5.5 build ${{ github.run_number }}" \
+            --notes "Automated debug APK build."
