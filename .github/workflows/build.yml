@@ -2,6 +2,8 @@ name: Build Siri AI APK
 
 on:
 push:
+branches:
+- main
 workflow_dispatch:
 
 permissions:
@@ -17,7 +19,7 @@ steps:
     with:
       fetch-depth: 0
 
-  - name: Setup Java
+  - name: Setup Java 17
     uses: actions/setup-java@v4
     with:
       distribution: temurin
@@ -28,25 +30,23 @@ steps:
     with:
       gradle-version: '8.7'
 
-  - name: Find and extract latest project ZIP
+  - name: Extract Android project
     run: |
       set -e
-
-      ZIP=$(for f in *.zip; do
-        [ -f "$f" ] || continue
-        echo "$(git log -1 --format=%ct -- "$f") $f"
-      done | sort -nr | head -1 | cut -d' ' -f2-)
+      ZIP=$(find . -maxdepth 1 -name '*.zip' -type f | head -n 1)
 
       if [ -z "$ZIP" ]; then
-        echo "No project ZIP found!"
+        echo "ERROR: Project ZIP not found!"
         exit 1
       fi
 
-      echo "Building project: $ZIP"
+      echo "Extracting $ZIP"
       unzip -qo "$ZIP"
 
-      test -f SiriApp/settings.gradle.kts
-      test -f SiriApp/app/build.gradle.kts
+      if [ ! -d "SiriApp" ]; then
+        echo "ERROR: SiriApp folder not found!"
+        exit 1
+      fi
 
   - name: Build Debug APK
     working-directory: SiriApp
@@ -54,13 +54,17 @@ steps:
 
   - name: Verify APK
     run: |
-      test -f SiriApp/app/build/outputs/apk/debug/app-debug.apk
-      echo "APK successfully generated!"
+      APK="SiriApp/app/build/outputs/apk/debug/app-debug.apk"
+      if [ ! -f "$APK" ]; then
+        echo "APK generation failed!"
+        exit 1
+      fi
+      echo "APK generated successfully!"
 
-  - name: Upload APK Artifact
+  - name: Upload APK
     uses: actions/upload-artifact@v4
     with:
-      name: Siri-AI-V5.5-APK
+      name: Siri-AI-APK
       path: SiriApp/app/build/outputs/apk/debug/app-debug.apk
       if-no-files-found: error
 
@@ -72,5 +76,5 @@ steps:
 
       gh release create "$TAG" \
         SiriApp/app/build/outputs/apk/debug/app-debug.apk \
-        --title "Siri AI V5.5 Build ${{ github.run_number }}" \
-        --notes "Automated Siri AI V5.5 debug build."
+        --title "Siri AI V5.5" \
+        --notes "Automated Android APK build."
