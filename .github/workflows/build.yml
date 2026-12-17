@@ -33,18 +33,19 @@ steps:
   - name: Extract Android project
     run: |
       set -e
-      ZIP=$(find . -maxdepth 1 -name '*.zip' -type f | head -n 1)
+
+      ZIP=$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)
 
       if [ -z "$ZIP" ]; then
         echo "ERROR: Project ZIP not found!"
         exit 1
       fi
 
-      echo "Extracting $ZIP"
+      echo "Extracting: $ZIP"
       unzip -qo "$ZIP"
 
       if [ ! -d "SiriApp" ]; then
-        echo "ERROR: SiriApp folder not found!"
+        echo "ERROR: SiriApp directory not found!"
         exit 1
       fi
 
@@ -55,16 +56,18 @@ steps:
   - name: Verify APK
     run: |
       APK="SiriApp/app/build/outputs/apk/debug/app-debug.apk"
+
       if [ ! -f "$APK" ]; then
-        echo "APK generation failed!"
+        echo "ERROR: APK was not generated!"
         exit 1
       fi
+
       echo "APK generated successfully!"
 
   - name: Upload APK
     uses: actions/upload-artifact@v4
     with:
-      name: Siri-AI-APK
+      name: Siri-AI-V5.5-APK
       path: SiriApp/app/build/outputs/apk/debug/app-debug.apk
       if-no-files-found: error
 
@@ -76,5 +79,5 @@ steps:
 
       gh release create "$TAG" \
         SiriApp/app/build/outputs/apk/debug/app-debug.apk \
-        --title "Siri AI V5.5" \
-        --notes "Automated Android APK build."
+        --title "Siri AI V5.5 Build ${{ github.run_number }}" \
+        --notes "Automated Siri AI APK build."
